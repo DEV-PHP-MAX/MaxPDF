@@ -5,6 +5,27 @@ arquivo. O formato segue aproximadamente o
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e o
 projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.3.0] - 2026-11-30
+
+### Adicionado
+
+- Ferramenta **Senha do PDF**, em lote:
+  - **Colocar senha**: o PDF passa a pedir a senha para abrir,
+    com criptografia AES-256. Pede a senha duas vezes para evitar erro
+    de digitação.
+  - **Tirar senha**: com a senha certa, gera uma cópia sem senha.
+    Com o campo vazio, tira só as restrições (impressão, cópia) de PDFs
+    que abrem sem senha.
+  - Páginas, marcadores e metadados são copiados sem recompressão.
+  - As senhas nunca vão para o log e são apagadas da tela ao terminar.
+- Dependência `cryptography` (necessária para AES-256 na `pypdf`).
+
+### Corrigido
+
+- Quando nenhum arquivo de um lote dá certo (ex.: senha errada em
+  todos), a pasta de saída vazia criada pelo app é removida, em vez de
+  ficar sobrando no destino.
+
 ## [2.2.1] - 2026-10-17
 
 ### Adicionado

@@ -55,6 +55,12 @@
       desc: "Gira todas as páginas, ou só algumas, em 90°, 180° ou 270°. Sem perder qualidade.",
       action: "Girar páginas", folder: true, kind: "pdf",
     },
+    password: {
+      label: "Senha do PDF", icon: "lock", eyebrow: "Criptografia AES-256",
+      desc: "Coloca uma senha para abrir o PDF, ou gera uma cópia sem a senha quando você sabe qual é.",
+      action: "Colocar senha", folder: true, kind: "pdf",
+      actionFor: (o) => (o.passwordMode === "remove" ? ["lock-open", "Tirar senha"] : ["lock", "Colocar senha"]),
+    },
     images: {
       label: "Imagens → PDF", icon: "image-plus", eyebrow: "JPG, PNG, WEBP, BMP, TIFF",
       desc: "Junta imagens em um único PDF, na ordem da lista. Transparências viram fundo branco.",
@@ -78,7 +84,7 @@
     doc: { what: "documentos", found: "encontrados", added: ["documento adicionado", "documentos adicionados"], none: "Nenhum documento do Word nessa pasta." },
   };
   const wordsKey = (tool) => (TOOLS[tool] && TOOLS[tool].kind) || "pdf";
-  const ORDER = ["reverse", "merge", "split", "rotate", "images", "word2pdf", "pdf2word"];
+  const ORDER = ["reverse", "merge", "split", "rotate", "password", "images", "word2pdf", "pdf2word"];
   const NAV_GROUPS = { reverse: "Ferramentas", word2pdf: "Converter" };
   const SORTS = [
     ["name_asc", "A → Z"], ["name_desc", "Z → A"], ["path", "Pasta"], ["modified", "Data"], ["custom", "Manual"],
@@ -95,6 +101,7 @@
       merge: { items: [], sort: "name_asc", opts: {} },
       split: { file: null, opts: { pagesMode: "all", pages: "" } },
       rotate: { items: [], opts: { angle: 90, pagesMode: "all", pages: "", keepStructure: true } },
+      password: { items: [], opts: { passwordMode: "add", password: "", password2: "", keepStructure: true } },
       images: { items: [], opts: {} },
     },
   };
@@ -323,6 +330,28 @@
     </div>`;
   }
 
+  function passwordHelp(add) {
+    return add
+      ? "O PDF vai pedir esta senha para abrir. Guarde bem: sem ela, não dá para abrir o arquivo."
+      : "A senha atual dos PDFs. Deixe vazio se eles abrem sem senha e só bloqueiam impressão ou cópia.";
+  }
+  function passwordInput(name, value, placeholder) {
+    return `<div class="pw-wrap">
+      <input class="field" type="password" data-opt="${name}" value="${esc(value)}" placeholder="${placeholder}" autocomplete="new-password" spellcheck="false">
+      <button class="mini pw-eye" type="button" data-reveal aria-label="Mostrar senha">${ic("eye")}</button>
+    </div>`;
+  }
+  function checkPasswordMatch() {
+    const hint = $("[data-pw-hint]");
+    const f2 = $("input[data-opt=password2]");
+    if (!hint || !f2) return;
+    const o = state.t.password.opts;
+    const bad = !!o.password2 && o.password !== o.password2;
+    f2.classList.toggle("invalid", bad);
+    hint.classList.toggle("err", bad);
+    hint.textContent = bad ? "As senhas não são iguais." : o.password2 ? "As senhas conferem." : "";
+  }
+
   function optionsCard(key) {
     const o = state.t[key].opts;
     const keep = `
@@ -352,6 +381,31 @@
           ${seg("pagesMode", [["all", "Uma página por arquivo", "files"], ["specific", "Páginas específicas", "list-checks"]], o.pagesMode)}
         </div>
         ${pagesField(o, "ex.: 1-3, 5, 8-10")}
+      </section>`;
+    }
+    if (key === "password") {
+      const add = o.passwordMode !== "remove";
+      return `<section class="card options">
+        <div class="opt-row">
+          <div class="opt-label"><strong>O que fazer</strong><span>Os arquivos originais não são alterados.</span></div>
+          ${seg("passwordMode", [["add", "Colocar senha", "lock"], ["remove", "Tirar senha", "lock-open"]], o.passwordMode)}
+        </div>
+        <div class="divider"></div>
+        <div class="opt-row">
+          <div class="opt-label"><strong>Senha</strong><span data-pw-help>${passwordHelp(add)}</span></div>
+          ${passwordInput("password", o.password, add ? "Nova senha" : "Senha atual")}
+        </div>
+        <div class="collapse" data-collapse="confirm" style="${add ? "" : "height:0"}">
+          <div class="opt-row" style="padding-top:2px">
+            <div class="opt-label"><strong>Repita a senha</strong><span>Para não errar a digitação.</span></div>
+            <div class="field-wrap">
+              ${passwordInput("password2", o.password2, "Repita a senha")}
+              <span class="field-hint" data-pw-hint></span>
+            </div>
+          </div>
+        </div>
+        <div class="divider"></div>
+        ${keep}
       </section>`;
     }
     if (key === "rotate") {
@@ -524,6 +578,11 @@
         if (name === "angle") { v = +v; rotatePreview(v); }
         state.t[key].opts[name] = v;
         if (name === "pagesMode") toggleCollapse(v === "specific");
+        if (name === "passwordMode") {
+          toggleCollapse(v === "add", "[data-collapse=confirm]");
+          $("[data-pw-help]").textContent = passwordHelp(v === "add");
+          $("input[data-opt=password]").placeholder = v === "add" ? "Nova senha" : "Senha atual";
+        }
         updateActionbar();
       });
     });
@@ -537,6 +596,22 @@
         updateActionbar();
       });
     });
+
+    // Campos de senha: guardam no estado, conferem a repetição e mostram/escondem
+    $$("input[data-opt=password], input[data-opt=password2]", view).forEach((inp) => {
+      inp.addEventListener("input", () => {
+        state.t[key].opts[inp.dataset.opt] = inp.value;
+        checkPasswordMatch();
+        updateActionbar();
+      });
+    });
+    $$("[data-reveal]", view).forEach((b) => b.addEventListener("click", () => {
+      const inp = b.previousElementSibling;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.innerHTML = ic(show ? "eye-off" : "eye");
+      b.setAttribute("aria-label", show ? "Esconder senha" : "Mostrar senha");
+    }));
 
     // Campo de páginas com validação
     const field = $("input[data-opt=pages]", view);
@@ -603,8 +678,8 @@
     gsap.to(".angle-page", { rotate: angle, duration: instant ? 0 : 0.8, ease: "back.out(1.8)" });
   }
 
-  function toggleCollapse(open) {
-    const c = $("[data-collapse]");
+  function toggleCollapse(open, selector = "[data-collapse]") {
+    const c = $(selector);
     if (!c) return;
     if (open) {
       gsap.fromTo(c, { height: 0 }, { height: "auto", duration: 0.45, ease: "power3.out", onComplete: () => $("input", c).focus() });
@@ -685,6 +760,9 @@
       case "merge": return `Ordem: ${SORTS.find((s) => s[0] === state.t.merge.sort)[1]} · você escolhe onde salvar`;
       case "split": return pages ? `Extrair ${pages} em um novo arquivo` : "Um arquivo para cada página";
       case "rotate": return `${o.angle}° · ${pages || "todas as páginas"} · ${keep}`;
+      case "password": return o.passwordMode === "remove"
+        ? `Saída em “PDFs_Sem_Senha”, ${keep}`
+        : `AES-256 · saída em “PDFs_Protegidos”, ${keep}`;
       case "images": return "Na ordem da lista · você escolhe onde salvar";
       case "word2pdf": return `Saída em “PDFs_Convertidos”, ${keep}`;
       case "pdf2word": return `Saída em “Word_Convertidos”, ${keep}`;
@@ -701,7 +779,8 @@
       ? (t.single ? state.t.split.file.name : `${plural(n, noun[0], noun[1])} na lista`)
       : (t.single ? "Nenhum PDF selecionado" : `Nenhum${t.kind === "img" ? "a imagem" : ` ${noun[0]}`} na lista`);
     $("[data-ab-sub]", actionbar).textContent = n ? summary(key) : "Adicione arquivos para começar";
-    $("[data-run-label]", actionbar).innerHTML = `${ic(t.icon)}${esc(t.action)}`;
+    const [runIcon, runLabel] = t.actionFor ? t.actionFor(state.t[key].opts) : [t.icon, t.action];
+    $("[data-run-label]", actionbar).innerHTML = `${ic(runIcon)}${esc(runLabel)}`;
     const busyElsewhere = state.running && state.running !== key;
     const noWord = t.word && !state.wordAvailable;
     $("[data-run]", actionbar).disabled = !n || !!busyElsewhere || noWord;
@@ -717,6 +796,15 @@
     const key = state.active;
     if (state.running) return;
     const o = state.t[key].opts;
+    if (key === "password" && o.passwordMode !== "remove") {
+      const problem = !o.password ? "Digite a senha que o PDF vai pedir." : o.password !== o.password2 ? "As duas senhas não são iguais." : null;
+      if (problem) {
+        toast(problem, "warn");
+        const f = $(!o.password ? "input[data-opt=password]" : "input[data-opt=password2]");
+        if (f) { f.focus(); gsap.fromTo(f, { x: -6 }, { x: 0, duration: 0.5, ease: "elastic.out(1.2, 0.3)" }); }
+        return;
+      }
+    }
     if (o.pagesMode === "specific" && !(o.pages || "").trim()) {
       toast("Informe as páginas ou intervalos (ex.: 1-3, 5, 8-10).", "warn");
       const f = $("input[data-opt=pages]");
@@ -759,6 +847,12 @@
   const clock = (s) => { s = Math.round(s); const m = Math.floor(s / 60); return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 
   function finishRun(p) {
+    if (p.tool === "password") {
+      // A senha não fica na tela nem na memória da interface depois do uso.
+      Object.assign(state.t.password.opts, { password: "", password2: "" });
+      $$("input[data-opt=password], input[data-opt=password2]").forEach((i) => (i.value = ""));
+      checkPasswordMatch();
+    }
     gsap.to($("[data-bar]"), { scaleX: 1, duration: 0.3 });
     $("[data-prog-pct]").textContent = "100%";
     setTimeout(() => {
@@ -965,7 +1059,7 @@
 
   /* ---------- Simulação (somente fora do app, para preview) ---------- */
   function createMockApi() {
-    const q = { reverse: [], merge: [], rotate: [], images: [], word2pdf: [], pdf2word: [] };
+    const q = Object.fromEntries(ORDER.filter((k) => !TOOLS[k].single).map((k) => [k, []]));
     let split = null, sort = "name_asc", n = 0;
     const fake = (tool) => {
       n++;

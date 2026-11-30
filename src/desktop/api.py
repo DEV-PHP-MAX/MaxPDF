@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -26,6 +27,11 @@ from ..tools.images_to_pdf import DEFAULT_OUTPUT_NAME as IMAGES_OUTPUT_NAME
 from ..tools.images_to_pdf import SUPPORTED_EXTENSIONS, is_supported_image, run_images_to_pdf
 from ..tools.merge import DEFAULT_OUTPUT_NAME as MERGE_OUTPUT_NAME
 from ..tools.merge import run_merge
+from ..tools.password import ADD as PASSWORD_ADD
+from ..tools.password import ADD_FOLDER_NAME as PASSWORD_ADD_FOLDER
+from ..tools.password import MODES as PASSWORD_MODES
+from ..tools.password import REMOVE_FOLDER_NAME as PASSWORD_REMOVE_FOLDER
+from ..tools.password import run_password_batch
 from ..tools.reverse import DEFAULT_OUTPUT_FOLDER_NAME as REVERSE_FOLDER
 from ..tools.reverse import run_reverse_batch
 from ..tools.rotate import DEFAULT_OUTPUT_FOLDER_NAME as ROTATE_FOLDER
@@ -50,10 +56,10 @@ from ..utils.page_ranges import parse_page_ranges
 
 logger = logging.getLogger("maxpdf")
 
-QUEUE_TOOLS = ("reverse", "merge", "rotate", "images", "word2pdf", "pdf2word")
+QUEUE_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
 ALL_TOOLS = QUEUE_TOOLS + ("split",)
 # Ferramentas que aceitam "Selecionar pasta" (busca recursiva)
-FOLDER_TOOLS = ("reverse", "merge", "rotate", "images", "word2pdf", "pdf2word")
+FOLDER_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
 WORD_TOOLS = {"word2pdf": TO_PDF, "pdf2word": TO_WORD}
 
 SORT_MODES = ("name_asc", "name_desc", "path", "modified", "custom")
@@ -98,6 +104,17 @@ def _safe_size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
+
+def _remove_empty_dirs(folder: Path) -> None:
+    """Apaga `folder` e suas subpastas, mas só as que estiverem vazias."""
+    if not folder.is_dir():
+        return
+    for dirpath, _dirnames, _filenames in sorted(os.walk(folder), key=lambda w: len(w[0]), reverse=True):
+        try:
+            os.rmdir(dirpath)  # falha (e é ignorado) se a pasta tiver qualquer arquivo
+        except OSError:
+            pass
 
 
 class Api:
@@ -337,6 +354,17 @@ class Api:
             return {"started": False, "message": "Selecione um PDF."}
         if tool in WORD_TOOLS and not is_word_available():
             return {"started": False, "message": "Esta conversão precisa do Microsoft Word instalado."}
+        if tool == "password":
+            # A senha nunca vai para o log.
+            password = str(options.get("password") or "")
+            password_mode = options.get("passwordMode", PASSWORD_ADD)
+            if password_mode not in PASSWORD_MODES:
+                return {"started": False, "message": "Escolha se vai colocar ou tirar a senha."}
+            if password_mode == PASSWORD_ADD:
+                if not password:
+                    return {"started": False, "message": "Digite a senha que o PDF vai pedir."}
+                if password != str(options.get("password2") or ""):
+                    return {"started": False, "message": "As duas senhas não são iguais."}
 
         pages_spec = (options.get("pages") or "").strip() or None
         if options.get("pagesMode") == "specific" and not pages_spec:
@@ -379,7 +407,20 @@ class Api:
 
         noun = {"split": "página", "images": "imagem", "word2pdf": "documento"}.get(tool, "arquivo")
 
+        # Pastas de saída criadas por este lote; se nada der certo, elas são
+        # apagadas (apenas se vazias) para não deixar lixo no destino.
+        created_dirs: List[Path] = []
+
+        def new_output_dir(name: str) -> Path:
+            folder = unique_dir(destination / name)
+            created_dirs.append(folder)
+            return folder
+
         def on_done(result: BatchResult) -> None:
+            if result.succeeded == 0 and created_dirs:
+                for folder in created_dirs:
+                    _remove_empty_dirs(folder)
+                result.output_dir = None
             self._runners.pop(tool, None)
             self._emit("done", {"tool": tool, "noun": noun, **self._result_json(result)})
             self._push_state(tool)
@@ -387,7 +428,7 @@ class Api:
         keep_structure = bool(options.get("keepStructure", True))
         if tool == "reverse":
             runner = run_reverse_batch(
-                files, unique_dir(destination / REVERSE_FOLDER), keep_structure, on_progress, on_done
+                files, new_output_dir(REVERSE_FOLDER), keep_structure, on_progress, on_done
             )
         elif tool == "rotate":
             angle = int(options.get("angle", 90))
@@ -396,9 +437,20 @@ class Api:
             spec = pages_spec if options.get("pagesMode") == "specific" else None
             runner = run_rotate_batch(
                 files,
-                unique_dir(destination / ROTATE_FOLDER),
+                new_output_dir(ROTATE_FOLDER),
                 angle,
                 spec,
+                keep_structure,
+                on_progress,
+                on_done,
+            )
+        elif tool == "password":
+            folder_name = PASSWORD_ADD_FOLDER if password_mode == PASSWORD_ADD else PASSWORD_REMOVE_FOLDER
+            runner = run_password_batch(
+                files,
+                new_output_dir(folder_name),
+                password_mode,
+                password,
                 keep_structure,
                 on_progress,
                 on_done,
@@ -407,7 +459,7 @@ class Api:
             direction = WORD_TOOLS[tool]
             folder_name = TO_PDF_FOLDER_NAME if direction == TO_PDF else TO_WORD_FOLDER_NAME
             runner = run_word_convert(
-                files, unique_dir(destination / folder_name), direction, keep_structure, on_progress, on_done
+                files, new_output_dir(folder_name), direction, keep_structure, on_progress, on_done
             )
         elif tool == "merge":
             runner = run_merge(files, output_path, on_progress, on_done)

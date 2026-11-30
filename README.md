@@ -49,6 +49,10 @@ janela não aparecer, instale o
   páginas/intervalos específicos (ex.: `1-3,5,8-10`).
 - **Girar páginas** — gira todas as páginas ou apenas páginas
   específicas em 90°, 180° ou 270°.
+- **Senha do PDF** — coloca uma senha para abrir (criptografia AES-256)
+  ou gera uma cópia sem senha quando você sabe qual é. Também tira só
+  as restrições (impressão, cópia) de PDFs que abrem sem senha. As
+  senhas nunca são gravadas em log e somem da tela depois do uso.
 - **Imagens → PDF** — converte JPG, PNG, WEBP, BMP e TIFF em um único
   PDF, na ordem escolhida, tratando corretamente transparência (fundo
   branco).
@@ -106,6 +110,7 @@ escolhido por você.
   - [`pypdf`](https://github.com/py-pdf/pypdf) — manipulação de PDF sem rasterização
   - [`Pillow`](https://python-pillow.org/) — leitura/conversão de imagens
   - [`pywin32`](https://github.com/mhammond/pywin32) — automação do Word (conversões Word ↔ PDF)
+  - [`cryptography`](https://cryptography.io/) — criptografia AES-256 usada pela `pypdf` (senhas)
 - Microsoft Word, só para testar as conversões de Word
 - Para desenvolvimento/build, também: `pytest` e `pyinstaller`
   (`requirements-dev.txt`)
@@ -258,10 +263,11 @@ Consulte o [`CHANGELOG.md`](CHANGELOG.md) para o histórico de versões.
 
 ## Limitações conhecidas
 
-- PDFs protegidos por senha não são processados automaticamente; o
-  Max PDF tenta apenas uma senha vazia e, se falhar, reporta o
-  arquivo como erro no resumo do lote (a remoção de senha é uma
-  ferramenta futura planejada).
+- As ferramentas de lote (inverter, juntar, girar etc.) não pedem
+  senha: um PDF protegido é reportado como erro no resumo. Tire a senha
+  antes com a ferramenta **Senha do PDF**.
+- Senha esquecida não tem como ser recuperada: a ferramenta só tira a
+  senha de quem já sabe qual é.
 - A geração do `.exe` é específica para Windows (PyInstaller
   `--onefile --windowed`); em outras plataformas, execute a partir do
   código-fonte com Python.
