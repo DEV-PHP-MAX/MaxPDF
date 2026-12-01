@@ -91,7 +91,8 @@ def run(debug: bool = False) -> None:
     index = resource_path("src/web/index.html")
     window = webview.create_window(
         _window_title(),
-        url=str(index),
+        # ?v= faz a página buscar CSS/JS novos a cada versão (ver index.html)
+        url=f"{index}?v={version.APP_VERSION}",
         js_api=api,
         width=WINDOW_WIDTH,
         height=WINDOW_HEIGHT,

@@ -5,6 +5,30 @@ arquivo. O formato segue aproximadamente o
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e o
 projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.6.0] - 2026-12-01
+
+### Adicionado
+
+- Ferramenta **Numerar páginas**, em lote: seis posições (escolhidas
+  clicando numa miniatura de página), formatos `1`, `Página 1`,
+  `Página 1 de 9` e `1/9`, três tamanhos, número inicial e opção de não
+  numerar a capa (ela conta na numeração).
+- Ferramenta **Marca d'água**, em lote: texto livre (até 60
+  caracteres), diagonal ou horizontal, cinza/vermelho/azul e três
+  intensidades, com prévia ao vivo do resultado.
+- As duas usam o mesmo motor (`tools/stamp.py`, com `reportlab`):
+  o texto é sobreposto à página sem recomprimir nada, e páginas com
+  `/Rotate` ou origem deslocada recebem o texto já girado, na posição
+  certa e legível.
+- Menu lateral reorganizado em "Organizar", "Editar e proteger" e
+  "Converter", mais compacto e com rolagem quando a janela é baixa.
+
+### Corrigido
+
+- Depois de atualizar o app, o WebView podia reaproveitar o CSS e o JS
+  antigos do cache. A página agora abre com `?v=<versão>` e carrega os
+  arquivos com essa marca.
+
 ## [2.5.0] - 2026-12-01
 
 ### Adicionado

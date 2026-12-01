@@ -42,6 +42,12 @@ from ..tools.reverse import run_reverse_batch
 from ..tools.rotate import DEFAULT_OUTPUT_FOLDER_NAME as ROTATE_FOLDER
 from ..tools.rotate import VALID_ANGLES, run_rotate_batch
 from ..tools.split import SplitMode, run_split
+from ..tools.stamp import NUMBERS as STAMP_NUMBERS
+from ..tools.stamp import NUMBERS_FOLDER_NAME as STAMP_NUMBERS_FOLDER
+from ..tools.stamp import WATERMARK as STAMP_WATERMARK
+from ..tools.stamp import WATERMARK_FOLDER_NAME as STAMP_WATERMARK_FOLDER
+from ..tools.stamp import build_options as build_stamp_options
+from ..tools.stamp import run_stamp_batch, text_problem
 from ..tools.word_convert import (
     TO_PDF,
     TO_PDF_FOLDER_NAME,
@@ -61,13 +67,19 @@ from ..utils.page_ranges import parse_page_ranges
 
 logger = logging.getLogger("maxpdf")
 
-QUEUE_TOOLS = ("reverse", "merge", "rotate", "password", "compress", "images", "word2pdf", "pdf2word")
+QUEUE_TOOLS = (
+    "reverse", "merge", "rotate", "numbers", "watermark", "password", "compress", "images", "word2pdf", "pdf2word",
+)
 # Ferramentas de um PDF só
 SINGLE_TOOLS = ("split", "organize")
 ALL_TOOLS = QUEUE_TOOLS + SINGLE_TOOLS
 # Ferramentas que aceitam "Selecionar pasta" (busca recursiva)
-FOLDER_TOOLS = ("reverse", "merge", "rotate", "password", "compress", "images", "word2pdf", "pdf2word")
+FOLDER_TOOLS = (
+    "reverse", "merge", "rotate", "numbers", "watermark", "password", "compress", "images", "word2pdf", "pdf2word",
+)
 WORD_TOOLS = {"word2pdf": TO_PDF, "pdf2word": TO_WORD}
+# Numerar páginas e Marca d'água usam o mesmo motor (tools/stamp.py)
+STAMP_TOOLS = {"numbers": STAMP_NUMBERS, "watermark": STAMP_WATERMARK}
 
 SORT_MODES = ("name_asc", "name_desc", "path", "modified", "custom")
 
@@ -410,6 +422,10 @@ class Api:
                 return {"started": False, "message": "Mantenha pelo menos uma página."}
         if tool in WORD_TOOLS and not is_word_available():
             return {"started": False, "message": "Esta conversão precisa do Microsoft Word instalado."}
+        if tool == "watermark":
+            problem = text_problem(str(options.get("text") or ""))
+            if problem:
+                return {"started": False, "message": problem}
         if tool == "compress":
             level = options.get("level", COMPRESS_DEFAULT_LEVEL)
             if level not in COMPRESS_LEVELS:
@@ -504,6 +520,18 @@ class Api:
                 new_output_dir(ROTATE_FOLDER),
                 angle,
                 spec,
+                keep_structure,
+                on_progress,
+                on_done,
+            )
+        elif tool in STAMP_TOOLS:
+            mode = STAMP_TOOLS[tool]
+            folder_name = STAMP_NUMBERS_FOLDER if mode == STAMP_NUMBERS else STAMP_WATERMARK_FOLDER
+            runner = run_stamp_batch(
+                files,
+                new_output_dir(folder_name),
+                mode,
+                build_stamp_options(mode, options),
                 keep_structure,
                 on_progress,
                 on_done,

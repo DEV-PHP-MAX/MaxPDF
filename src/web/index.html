@@ -13,9 +13,14 @@
       document.documentElement.dataset.theme = t;
       document.documentElement.classList.add("js");
     })();
+    // O app abre esta página com ?v=<versão>. A mesma marca vai no CSS e no
+    // JS para que, depois de uma atualização, o WebView não reaproveite os
+    // arquivos antigos que ficaram no cache.
+    window.ASSET_VERSION = new URLSearchParams(location.search).get("v") || String(Date.now());
+    document.write('<link rel="stylesheet" href="styles.css?v=' + encodeURIComponent(window.ASSET_VERSION) + '">');
   </script>
+  <noscript><link rel="stylesheet" href="styles.css"></noscript>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <!-- Abertura -->
@@ -122,6 +127,6 @@
   <script src="vendor/Flip.min.js"></script>
   <script src="vendor/SplitText.min.js"></script>
   <script src="vendor/lucide.min.js"></script>
-  <script src="app.js"></script>
+  <script>document.write('<script src="app.js?v=' + encodeURIComponent(window.ASSET_VERSION) + '"><\/script>');</script>
 </body>
 </html>

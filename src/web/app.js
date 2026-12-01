@@ -60,6 +60,16 @@
       desc: "Gira todas as páginas, ou só algumas, em 90°, 180° ou 270°. Sem perder qualidade.",
       action: "Girar páginas", folder: true, kind: "pdf",
     },
+    numbers: {
+      label: "Numerar páginas", icon: "list-ordered", eyebrow: "Lote",
+      desc: "Coloca o número em cada página, na posição e no formato que você escolher. Funciona em vários PDFs de uma vez.",
+      action: "Numerar páginas", folder: true, kind: "pdf",
+    },
+    watermark: {
+      label: "Marca d'água", icon: "stamp", eyebrow: "Lote",
+      desc: "Escreve um texto transparente sobre todas as páginas, como CONFIDENCIAL, CÓPIA ou RASCUNHO.",
+      action: "Aplicar marca d'água", folder: true, kind: "pdf",
+    },
     password: {
       label: "Senha do PDF", icon: "lock", eyebrow: "Criptografia AES-256",
       desc: "Coloca uma senha para abrir o PDF, ou gera uma cópia sem a senha quando você sabe qual é.",
@@ -99,8 +109,8 @@
     balanced: "Imagens em 150 DPI: ótimo para tela, e-mail e impressão comum. É o melhor equilíbrio.",
     strong: "Imagens em 96 DPI: o menor arquivo possível, bom para e-mail. Na impressão pode perder nitidez.",
   };
-  const ORDER = ["reverse", "merge", "organize", "split", "rotate", "password", "compress", "images", "word2pdf", "pdf2word"];
-  const NAV_GROUPS = { reverse: "Ferramentas", word2pdf: "Converter" };
+  const ORDER = ["reverse", "merge", "organize", "split", "rotate", "numbers", "watermark", "password", "compress", "images", "word2pdf", "pdf2word"];
+  const NAV_GROUPS = { reverse: "Organizar", numbers: "Editar e proteger", images: "Converter" };
   const SORTS = [
     ["name_asc", "A → Z"], ["name_desc", "Z → A"], ["path", "Pasta"], ["modified", "Data"], ["custom", "Manual"],
   ];
@@ -119,6 +129,8 @@
       rotate: { items: [], opts: { angle: 90, pagesMode: "all", pages: "", keepStructure: true } },
       password: { items: [], opts: { passwordMode: "add", password: "", password2: "", keepStructure: true } },
       compress: { items: [], opts: { level: "balanced", keepStructure: true } },
+      numbers: { items: [], opts: { position: "bc", format: "page_n_of_t", start: 1, skipFirst: false, size: "medium", keepStructure: true } },
+      watermark: { items: [], opts: { text: "CONFIDENCIAL", layout: "diagonal", color: "gray", opacity: "medium", keepStructure: true } },
       images: { items: [], opts: {} },
     },
   };
@@ -358,6 +370,53 @@
     </div>`;
   }
 
+  const POS_LABELS = {
+    tl: "Em cima, à esquerda", tc: "Em cima, no centro", tr: "Em cima, à direita",
+    bl: "Embaixo, à esquerda", bc: "Embaixo, no centro", br: "Embaixo, à direita",
+  };
+  function numberSample(o) {
+    const n = Number(o.start) || 1;
+    const t = n + 8;
+    return { n: `${n}`, page_n: `Página ${n}`, page_n_of_t: `Página ${n} de ${t}`, n_of_t: `${n}/${t}` }[o.format];
+  }
+  function refreshNumberSample() {
+    const o = state.t.numbers.opts;
+    const el = $("[data-num-sample]");
+    if (el) el.textContent = `Vai aparecer assim: ${numberSample(o)}${o.format.includes("of_t") ? " (9 = total de páginas de cada PDF)" : ""}`;
+    const on = $("[data-pos] button.on span");
+    if (on) on.textContent = String(Number(o.start) || 1);
+    $$("[data-pos] button:not(.on) span").forEach((x) => (x.textContent = ""));
+    updateActionbar();
+  }
+  // Prévia da marca d'água com as mesmas regras do PDF: cor, intensidade e
+  // texto ocupando ~62% da diagonal (ou da largura, na horizontal).
+  function refreshWatermarkPreview() {
+    const o = state.t.watermark.opts;
+    const sheet = $(".wm-sheet");
+    const span = $("[data-wm-text]");
+    if (!sheet || !span) return;
+    const colors = { gray: "rgb(89,94,107)", red: "rgb(217,31,38)", blue: "rgb(31,89,217)" };
+    const alpha = { light: 0.12, medium: 0.25, strong: 0.4 }[o.opacity];
+    span.textContent = (o.text || "").trim() || " ";
+    span.style.color = colors[o.color];
+    span.style.opacity = Math.min(1, alpha * 1.6); // na tela pequena precisa de um pouco mais de contraste
+    const w = sheet.clientWidth, h = sheet.clientHeight;
+    const reach = (o.layout === "diagonal" ? Math.hypot(w, h) : w) * 0.62;
+    span.style.fontSize = "20px";
+    const natural = span.scrollWidth || 1;
+    const size = Math.max(6, Math.min(48, (20 * reach) / natural));
+    span.style.fontSize = `${size}px`;
+    const angle = o.layout === "diagonal" ? -Math.atan2(h, w) * 180 / Math.PI : 0;
+    gsap.to(span, { rotation: angle, duration: 0.45, ease: "back.out(1.6)" });
+    const hint = $("[data-wm-hint]");
+    if (hint) {
+      const bad = [...(o.text || "")].some((ch) => ch.codePointAt(0) > 255 && !"—–‘’“”•…€".includes(ch));
+      hint.textContent = bad ? "Este texto tem caracteres que a fonte do PDF não tem (emojis ou outros alfabetos)." : `${(o.text || "").length} de 60 caracteres.`;
+      hint.classList.toggle("err", bad);
+    }
+    updateActionbar();
+  }
+
   function passwordHelp(add) {
     return add
       ? "O PDF vai pedir esta senha para abrir. Guarde bem: sem ela, não dá para abrir o arquivo."
@@ -409,6 +468,68 @@
           ${seg("pagesMode", [["all", "Uma página por arquivo", "files"], ["specific", "Páginas específicas", "list-checks"]], o.pagesMode)}
         </div>
         ${pagesField(o, "ex.: 1-3, 5, 8-10")}
+      </section>`;
+    }
+    if (key === "numbers") {
+      return `<section class="card options">
+        <div class="opt-row">
+          <div class="opt-label"><strong>Posição</strong><span>Clique no lugar da página onde o número deve aparecer.</span></div>
+          <div class="pos-page" data-pos role="radiogroup" aria-label="Posição do número">
+            ${["tl", "tc", "tr", "bl", "bc", "br"].map((v) => `<button type="button" role="radio" data-v="${v}" class="${o.position === v ? "on" : ""}" aria-checked="${o.position === v}" aria-label="${POS_LABELS[v]}"><span></span></button>`).join("")}
+            <i class="pos-lines" aria-hidden="true"></i>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="opt-row">
+          <div class="opt-label"><strong>Formato</strong><span data-num-sample>Vai aparecer assim: ${esc(numberSample(o))}</span></div>
+          ${seg("format", [["n", "1"], ["page_n", "Página 1"], ["page_n_of_t", "Página 1 de 9"], ["n_of_t", "1/9"]], o.format)}
+        </div>
+        <div class="divider"></div>
+        <div class="opt-row">
+          <div class="opt-label"><strong>Tamanho e início</strong><span>Comece em outro número para continuar a numeração de outro documento.</span></div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            ${seg("size", [["small", "P"], ["medium", "M"], ["large", "G"]], o.size)}
+            <label class="inline-field">Começar em <input class="field field-num" type="number" min="1" max="99999" data-opt="start" value="${esc(o.start)}"></label>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="opt-row">
+          <div class="opt-label"><strong>Não numerar a primeira página</strong><span>Para capas: ela conta na numeração, mas o número não aparece nela.</span></div>
+          ${switchCtl("skipFirst", o.skipFirst)}
+        </div>
+        <div class="divider"></div>
+        ${keep}
+      </section>`;
+    }
+    if (key === "watermark") {
+      return `<section class="card options wm-card">
+        <div class="wm-layout">
+          <div class="wm-fields">
+            <div class="opt-row">
+              <div class="opt-label"><strong>Texto</strong><span data-wm-hint>Até 60 caracteres.</span></div>
+              <input class="field" data-opt="text" maxlength="60" value="${esc(o.text)}" placeholder="Ex.: CONFIDENCIAL" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="divider"></div>
+            <div class="opt-row">
+              <div class="opt-label"><strong>Orientação</strong></div>
+              ${seg("layout", [["diagonal", "Diagonal"], ["horizontal", "Horizontal"]], o.layout)}
+            </div>
+            <div class="opt-row">
+              <div class="opt-label"><strong>Cor</strong></div>
+              ${seg("color", [["gray", "Cinza"], ["red", "Vermelho"], ["blue", "Azul"]], o.color)}
+            </div>
+            <div class="opt-row">
+              <div class="opt-label"><strong>Intensidade</strong><span>Mais clara atrapalha menos a leitura.</span></div>
+              ${seg("opacity", [["light", "Clara"], ["medium", "Média"], ["strong", "Forte"]], o.opacity)}
+            </div>
+          </div>
+          <figure class="wm-preview" aria-label="Prévia da marca d'água">
+            <div class="wm-sheet"><i></i><i></i><i></i><i></i><i></i><i></i><span data-wm-text></span></div>
+            <figcaption>Prévia</figcaption>
+          </figure>
+        </div>
+        <div class="divider"></div>
+        ${keep}
       </section>`;
     }
     if (key === "compress") {
@@ -882,6 +1003,8 @@
         state.t[key].opts[name] = v;
         if (name === "pagesMode") toggleCollapse(v === "specific");
         if (name === "level") $("[data-level-help]").textContent = COMPRESS_HELP[v];
+        if (key === "numbers") refreshNumberSample();
+        if (key === "watermark") refreshWatermarkPreview();
         if (name === "passwordMode") {
           toggleCollapse(v === "add", "[data-collapse=confirm]");
           $("[data-pw-help]").textContent = passwordHelp(v === "add");
@@ -900,6 +1023,30 @@
         updateActionbar();
       });
     });
+
+    // Numerar: escolha de posição na miniatura de página
+    const pos = $("[data-pos]", view);
+    if (pos) {
+      pos.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b || state.running === key) return;
+        state.t.numbers.opts.position = b.dataset.v;
+        $$("button", pos).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-checked", on); });
+        gsap.fromTo($("span", b), { scale: 0.4 }, { scale: 1, duration: 0.5, ease: "back.out(2.5)" });
+        refreshNumberSample();
+      });
+    }
+    $$("input[data-opt=start], input[data-opt=text]", view).forEach((inp) => {
+      inp.addEventListener("input", () => {
+        let v = inp.value;
+        if (inp.dataset.opt === "start") v = Math.max(1, Math.min(99999, parseInt(v, 10) || 1));
+        state.t[key].opts[inp.dataset.opt] = v;
+        if (key === "numbers") refreshNumberSample();
+        if (key === "watermark") refreshWatermarkPreview();
+      });
+    });
+    if (key === "numbers") refreshNumberSample();
+    if (key === "watermark") requestAnimationFrame(refreshWatermarkPreview);
 
     // Campos de senha: guardam no estado, conferem a repetição e mostram/escondem
     $$("input[data-opt=password], input[data-opt=password2]", view).forEach((inp) => {
@@ -1072,6 +1219,8 @@
         return `${parts.join(" · ")} · você escolhe onde salvar`;
       }
       case "rotate": return `${o.angle}° · ${pages || "todas as páginas"} · ${keep}`;
+      case "numbers": return `${numberSample(o)} · ${POS_LABELS[o.position].toLowerCase()}${o.skipFirst ? " · sem número na capa" : ""} · saída em “PDFs_Numerados”`;
+      case "watermark": return `“${o.text || "…"}” · ${o.layout === "diagonal" ? "diagonal" : "horizontal"} · saída em “PDFs_Marca_Dagua”, ${keep}`;
       case "compress": return `${{ lossless: "Sem perder qualidade", balanced: "Recomendado (150 DPI)", strong: "Máxima (96 DPI)" }[o.level]} · saída em “PDFs_Comprimidos”, ${keep}`;
       case "password": return o.passwordMode === "remove"
         ? `Saída em “PDFs_Sem_Senha”, ${keep}`
@@ -1110,6 +1259,12 @@
     const key = state.active;
     if (state.running) return;
     const o = state.t[key].opts;
+    if (key === "watermark" && !(o.text || "").trim()) {
+      toast("Digite o texto da marca d'água.", "warn");
+      const f = $("input[data-opt=text]");
+      if (f) { f.focus(); gsap.fromTo(f, { x: -6 }, { x: 0, duration: 0.5, ease: "elastic.out(1.2, 0.3)" }); }
+      return;
+    }
     if (key === "password" && o.passwordMode !== "remove") {
       const problem = !o.password ? "Digite a senha que o PDF vai pedir." : o.password !== o.password2 ? "As duas senhas não são iguais." : null;
       if (problem) {

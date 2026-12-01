@@ -55,6 +55,18 @@ janela não aparecer, instale o
   páginas/intervalos específicos (ex.: `1-3,5,8-10`).
 - **Girar páginas** — gira todas as páginas ou apenas páginas
   específicas em 90°, 180° ou 270°.
+- **Numerar páginas** — escreve o número em cada página, em qualquer canto
+  ou no centro (em cima ou embaixo), nos formatos `1`, `Página 1`,
+  `Página 1 de 9` ou `1/9`. Dá para começar de outro número e não numerar
+  a capa (ela conta, mas o número não aparece).
+- **Marca d'água** — escreve um texto transparente sobre todas as
+  páginas (ex.: CONFIDENCIAL, CÓPIA, RASCUNHO), na diagonal ou na
+  horizontal, em cinza, vermelho ou azul, com três intensidades e prévia
+  ao vivo. Aceita acentos e sinais do português; emojis e outros
+  alfabetos não.
+
+  As duas ferramentas respeitam páginas giradas e em paisagem (o texto
+  sai sempre na posição certa e legível) e não recomprimem o conteúdo.
 - **Senha do PDF** — coloca uma senha para abrir (criptografia AES-256)
   ou gera uma cópia sem senha quando você sabe qual é. Também tira só
   as restrições (impressão, cópia) de PDFs que abrem sem senha. As
@@ -124,6 +136,7 @@ escolhido por você.
   - [`pywin32`](https://github.com/mhammond/pywin32) — automação do Word (conversões Word ↔ PDF)
   - [`cryptography`](https://cryptography.io/) — criptografia AES-256 usada pela `pypdf` (senhas)
   - [`pypdfium2`](https://github.com/pypdfium2-team/pypdfium2) — desenha as miniaturas das páginas (PDFium, licença Apache/BSD)
+  - [`reportlab`](https://www.reportlab.com/opensource/) — desenha números e marcas d'água (licença BSD)
 - Microsoft Word, só para testar as conversões de Word
 - Para desenvolvimento/build, também: `pytest` e `pyinstaller`
   (`requirements-dev.txt`)
