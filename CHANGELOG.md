@@ -5,6 +5,24 @@ arquivo. O formato segue aproximadamente o
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e o
 projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.5.0] - 2026-12-01
+
+### Adicionado
+
+- Ferramenta **Comprimir PDF**, em lote, com três níveis:
+  - **Sem perder qualidade**: compacta os fluxos de conteúdo e remove
+    objetos repetidos ou órfãos; nada visual muda.
+  - **Recomendado**: imagens reduzidas para no máximo 150 DPI e regravadas
+    em JPEG (qualidade 70).
+  - **Máxima**: imagens em 96 DPI, JPEG qualidade 50.
+- Proteções: imagens com transparência, máscaras de 1 bit (assinaturas,
+  escaneados em preto e branco), CMYK e imagens pequenas não são
+  tocadas; uma imagem só é trocada se ficar pelo menos 10% menor; se o
+  PDF final não ficar menor, o original é copiado como está.
+- O resumo final pode mostrar uma frase extra (`BatchResult.summary`);
+  na compressão, quanto foi economizado ("De 10,7 MB para 411 KB, 96%
+  menor").
+
 ## [2.4.0] - 2026-11-30
 
 ### Adicionado

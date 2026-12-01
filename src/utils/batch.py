@@ -31,6 +31,8 @@ class BatchResult:
     cancelled: bool = False
     elapsed_seconds: float = 0.0
     output_dir: Optional[str] = None
+    # Frase extra para o resumo final (ex.: quanto a compressão economizou)
+    summary: Optional[str] = None
 
     @property
     def failed(self) -> int:

@@ -59,6 +59,12 @@ janela não aparecer, instale o
   ou gera uma cópia sem senha quando você sabe qual é. Também tira só
   as restrições (impressão, cópia) de PDFs que abrem sem senha. As
   senhas nunca são gravadas em log e somem da tela depois do uso.
+- **Comprimir PDF** — reduz o tamanho de vários PDFs de uma vez, em três
+  níveis: *Sem perder qualidade* (só reorganiza o arquivo), *Recomendado*
+  (imagens em 150 DPI) e *Máxima* (imagens em 96 DPI). PDFs escaneados
+  costumam cair mais de 90%. Imagens com transparência, assinaturas e
+  documentos em preto e branco não são alterados, e o resultado nunca
+  fica maior que o original. O resumo final mostra quanto foi economizado.
 - **Imagens → PDF** — converte JPG, PNG, WEBP, BMP e TIFF em um único
   PDF, na ordem escolhida, tratando corretamente transparência (fundo
   branco).

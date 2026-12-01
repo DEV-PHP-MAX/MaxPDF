@@ -26,6 +26,10 @@ from .. import version
 from ..tools.images_to_pdf import DEFAULT_OUTPUT_NAME as IMAGES_OUTPUT_NAME
 from ..tools.images_to_pdf import SUPPORTED_EXTENSIONS, is_supported_image, run_images_to_pdf
 from ..tools.merge import DEFAULT_OUTPUT_NAME as MERGE_OUTPUT_NAME
+from ..tools.compress import DEFAULT_LEVEL as COMPRESS_DEFAULT_LEVEL
+from ..tools.compress import LEVELS as COMPRESS_LEVELS
+from ..tools.compress import OUTPUT_FOLDER_NAME as COMPRESS_FOLDER
+from ..tools.compress import run_compress_batch
 from ..tools.merge import run_merge
 from ..tools.organize import PageThumbnailer, run_organize
 from ..tools.password import ADD as PASSWORD_ADD
@@ -57,12 +61,12 @@ from ..utils.page_ranges import parse_page_ranges
 
 logger = logging.getLogger("maxpdf")
 
-QUEUE_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
+QUEUE_TOOLS = ("reverse", "merge", "rotate", "password", "compress", "images", "word2pdf", "pdf2word")
 # Ferramentas de um PDF só
 SINGLE_TOOLS = ("split", "organize")
 ALL_TOOLS = QUEUE_TOOLS + SINGLE_TOOLS
 # Ferramentas que aceitam "Selecionar pasta" (busca recursiva)
-FOLDER_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
+FOLDER_TOOLS = ("reverse", "merge", "rotate", "password", "compress", "images", "word2pdf", "pdf2word")
 WORD_TOOLS = {"word2pdf": TO_PDF, "pdf2word": TO_WORD}
 
 SORT_MODES = ("name_asc", "name_desc", "path", "modified", "custom")
@@ -406,6 +410,10 @@ class Api:
                 return {"started": False, "message": "Mantenha pelo menos uma página."}
         if tool in WORD_TOOLS and not is_word_available():
             return {"started": False, "message": "Esta conversão precisa do Microsoft Word instalado."}
+        if tool == "compress":
+            level = options.get("level", COMPRESS_DEFAULT_LEVEL)
+            if level not in COMPRESS_LEVELS:
+                return {"started": False, "message": "Escolha o nível de compressão."}
         if tool == "password":
             # A senha nunca vai para o log.
             password = str(options.get("password") or "")
@@ -500,6 +508,10 @@ class Api:
                 on_progress,
                 on_done,
             )
+        elif tool == "compress":
+            runner = run_compress_batch(
+                files, new_output_dir(COMPRESS_FOLDER), level, keep_structure, on_progress, on_done
+            )
         elif tool == "password":
             folder_name = PASSWORD_ADD_FOLDER if password_mode == PASSWORD_ADD else PASSWORD_REMOVE_FOLDER
             runner = run_password_batch(
@@ -549,6 +561,7 @@ class Api:
             "elapsed": format_duration(result.elapsed_seconds),
             "outputDir": result.output_dir,
             "errors": [{"item": e.item_label, "message": e.message} for e in result.errors],
+            "summary": result.summary,
         }
 
     # -- arrastar e soltar (chamado pelo app.py) ---------------------------

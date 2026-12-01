@@ -66,6 +66,11 @@
       action: "Colocar senha", folder: true, kind: "pdf",
       actionFor: (o) => (o.passwordMode === "remove" ? ["lock-open", "Tirar senha"] : ["lock", "Colocar senha"]),
     },
+    compress: {
+      label: "Comprimir PDF", icon: "minimize-2", eyebrow: "Arquivos menores",
+      desc: "Reduz o tamanho dos PDFs para enviar por e-mail ou subir em sistemas com limite. O resultado nunca fica maior que o original.",
+      action: "Comprimir", folder: true, kind: "pdf",
+    },
     images: {
       label: "Imagens → PDF", icon: "image-plus", eyebrow: "JPG, PNG, WEBP, BMP, TIFF",
       desc: "Junta imagens em um único PDF, na ordem da lista. Transparências viram fundo branco.",
@@ -89,7 +94,12 @@
     doc: { what: "documentos", found: "encontrados", added: ["documento adicionado", "documentos adicionados"], none: "Nenhum documento do Word nessa pasta." },
   };
   const wordsKey = (tool) => (TOOLS[tool] && TOOLS[tool].kind) || "pdf";
-  const ORDER = ["reverse", "merge", "organize", "split", "rotate", "password", "images", "word2pdf", "pdf2word"];
+  const COMPRESS_HELP = {
+    lossless: "Só reorganiza o arquivo por dentro. Nada visual muda, mas a redução costuma ser pequena.",
+    balanced: "Imagens em 150 DPI: ótimo para tela, e-mail e impressão comum. É o melhor equilíbrio.",
+    strong: "Imagens em 96 DPI: o menor arquivo possível, bom para e-mail. Na impressão pode perder nitidez.",
+  };
+  const ORDER = ["reverse", "merge", "organize", "split", "rotate", "password", "compress", "images", "word2pdf", "pdf2word"];
   const NAV_GROUPS = { reverse: "Ferramentas", word2pdf: "Converter" };
   const SORTS = [
     ["name_asc", "A → Z"], ["name_desc", "Z → A"], ["path", "Pasta"], ["modified", "Data"], ["custom", "Manual"],
@@ -108,6 +118,7 @@
       organize: { file: null, pages: [], order: [], opts: {} },
       rotate: { items: [], opts: { angle: 90, pagesMode: "all", pages: "", keepStructure: true } },
       password: { items: [], opts: { passwordMode: "add", password: "", password2: "", keepStructure: true } },
+      compress: { items: [], opts: { level: "balanced", keepStructure: true } },
       images: { items: [], opts: {} },
     },
   };
@@ -398,6 +409,18 @@
           ${seg("pagesMode", [["all", "Uma página por arquivo", "files"], ["specific", "Páginas específicas", "list-checks"]], o.pagesMode)}
         </div>
         ${pagesField(o, "ex.: 1-3, 5, 8-10")}
+      </section>`;
+    }
+    if (key === "compress") {
+      return `<section class="card options">
+        <div class="opt-row">
+          <div class="opt-label"><strong>Nível de compressão</strong><span data-level-help>${COMPRESS_HELP[o.level]}</span></div>
+          ${seg("level", [["lossless", "Sem perder qualidade", "gem"], ["balanced", "Recomendado", "sparkles"], ["strong", "Máxima", "zap"]], o.level)}
+        </div>
+        <div class="divider"></div>
+        <div class="note">${ic("info")}<span>Imagens com transparência, assinaturas e documentos escaneados em preto e branco não são alterados, para não perder nitidez.</span></div>
+        <div class="divider"></div>
+        ${keep}
       </section>`;
     }
     if (key === "password") {
@@ -858,6 +881,7 @@
         if (name === "angle") { v = +v; rotatePreview(v); }
         state.t[key].opts[name] = v;
         if (name === "pagesMode") toggleCollapse(v === "specific");
+        if (name === "level") $("[data-level-help]").textContent = COMPRESS_HELP[v];
         if (name === "passwordMode") {
           toggleCollapse(v === "add", "[data-collapse=confirm]");
           $("[data-pw-help]").textContent = passwordHelp(v === "add");
@@ -1048,6 +1072,7 @@
         return `${parts.join(" · ")} · você escolhe onde salvar`;
       }
       case "rotate": return `${o.angle}° · ${pages || "todas as páginas"} · ${keep}`;
+      case "compress": return `${{ lossless: "Sem perder qualidade", balanced: "Recomendado (150 DPI)", strong: "Máxima (96 DPI)" }[o.level]} · saída em “PDFs_Comprimidos”, ${keep}`;
       case "password": return o.passwordMode === "remove"
         ? `Saída em “PDFs_Sem_Senha”, ${keep}`
         : `AES-256 · saída em “PDFs_Protegidos”, ${keep}`;
@@ -1170,6 +1195,7 @@
     $("#modalSub").textContent = p.cancelled
       ? `${p.processed} de ${p.total} concluídos antes de parar.`
       : bad ? "Nenhum item pôde ser processado. Veja os detalhes abaixo." : `Os arquivos novos estão na pasta de destino. Os originais não foram alterados.`;
+    if (p.summary && p.succeeded) $("#modalSub").textContent = p.summary;
     $("#modalStats").innerHTML = `
       <div class="stat ok"><b data-to="${p.succeeded}">0</b><span>${p.succeeded === 1 ? nouns[0] : nouns[1]} com sucesso</span></div>
       <div class="stat ${p.failed ? "err" : ""}"><b data-to="${p.failed}">0</b><span>com erro</span></div>
@@ -1425,7 +1451,7 @@
           if (i >= total || this._cancel) {
             clearInterval(it);
             const failed = total > 4 ? 1 : 0;
-            window.maxpdf.receive({ event: "done", payload: { tool, noun: tool === "split" || tool === "organize" ? "página" : tool === "images" ? "imagem" : tool === "word2pdf" ? "documento" : "arquivo", total, succeeded: i - failed, failed, processed: i, cancelled: this._cancel, elapsed: "3 s", outputDir: "C:\\Saida", errors: failed ? [{ item: "Lei_2_2026.pdf", message: "PDF protegido por senha" }] : [] } });
+            window.maxpdf.receive({ event: "done", payload: { tool, noun: tool === "split" || tool === "organize" ? "página" : tool === "images" ? "imagem" : tool === "word2pdf" ? "documento" : "arquivo", total, succeeded: i - failed, failed, processed: i, cancelled: this._cancel, elapsed: "3 s", outputDir: "C:\\Saida", summary: tool === "compress" ? "De 45,2 MB para 6,8 MB (85% menor, 38,4 MB economizados)." : null, errors: failed ? [{ item: "Lei_2_2026.pdf", message: "PDF protegido por senha" }] : [] } });
           }
         }, 260);
         return delay({ started: true });
