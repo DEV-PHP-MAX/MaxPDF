@@ -5,6 +5,30 @@ arquivo. O formato segue aproximadamente o
 [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e o
 projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.4.0] - 2026-11-30
+
+### Adicionado
+
+- Ferramenta **Organizar páginas**: abre um PDF e mostra as páginas em
+  miniatura.
+  - Arraste para mudar a ordem (as outras páginas abrem espaço com
+    animação), gire para a esquerda/direita ou exclua páginas; a
+    numeração nova aparece na hora e "Desfazer tudo" volta ao original.
+  - Teclado: setas navegam, `Ctrl`+`←`/`→` move, `R` gira (`Shift`+`R`
+    para o outro lado), `Delete` exclui ou restaura.
+  - Miniaturas desenhadas pelo PDFium (`pypdfium2`) e carregadas só
+    quando aparecem na tela.
+  - O PDF final reaproveita as páginas originais (sem recompressão),
+    soma a rotação escolhida à que a página já tinha e mantém o título
+    e os metadados.
+  - PDF com senha mostra um aviso para tirar a senha antes.
+
+### Corrigido
+
+- Juntar PDFs e Imagens → PDF: arrastar uma linha **para cima** podia
+  deixar a linha "presa" no modo de arraste sem salvar a nova ordem
+  (mover o elemento no meio do arraste cancelava a captura do mouse).
+
 ## [2.3.0] - 2026-11-30
 
 ### Adicionado

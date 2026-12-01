@@ -27,6 +27,7 @@ from ..tools.images_to_pdf import DEFAULT_OUTPUT_NAME as IMAGES_OUTPUT_NAME
 from ..tools.images_to_pdf import SUPPORTED_EXTENSIONS, is_supported_image, run_images_to_pdf
 from ..tools.merge import DEFAULT_OUTPUT_NAME as MERGE_OUTPUT_NAME
 from ..tools.merge import run_merge
+from ..tools.organize import PageThumbnailer, run_organize
 from ..tools.password import ADD as PASSWORD_ADD
 from ..tools.password import ADD_FOLDER_NAME as PASSWORD_ADD_FOLDER
 from ..tools.password import MODES as PASSWORD_MODES
@@ -57,7 +58,9 @@ from ..utils.page_ranges import parse_page_ranges
 logger = logging.getLogger("maxpdf")
 
 QUEUE_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
-ALL_TOOLS = QUEUE_TOOLS + ("split",)
+# Ferramentas de um PDF só
+SINGLE_TOOLS = ("split", "organize")
+ALL_TOOLS = QUEUE_TOOLS + SINGLE_TOOLS
 # Ferramentas que aceitam "Selecionar pasta" (busca recursiva)
 FOLDER_TOOLS = ("reverse", "merge", "rotate", "password", "images", "word2pdf", "pdf2word")
 WORD_TOOLS = {"word2pdf": TO_PDF, "pdf2word": TO_WORD}
@@ -124,6 +127,8 @@ class Api:
         self._sizes: Dict[str, int] = {}
         self._sort_mode = "name_asc"
         self._split_file: Optional[Path] = None
+        self._organizer: Optional[PageThumbnailer] = None
+        self._organize_pages: List[Dict[str, float]] = []
         self._runners: Dict[str, Any] = {}
         self._scanners: Dict[str, FolderScanner] = {}
         self._last_dir: str = ""
@@ -178,11 +183,13 @@ class Api:
     def _state(self, tool: str) -> Dict[str, Any]:
         with self._lock:
             state: Dict[str, Any] = {"tool": tool, "running": tool in self._runners}
-            if tool == "split":
-                f = self._split_file
+            if tool in SINGLE_TOOLS:
+                f = self._split_file if tool == "split" else (self._organizer.path if self._organizer else None)
                 state["file"] = (
                     {"name": f.name, "full": str(f), "size": bytes_to_human(_safe_size(f))} if f else None
                 )
+                if tool == "organize":
+                    state["pages"] = self._organize_pages if f else []
             else:
                 state["items"] = [self._item_json(f) for f in self._queues[tool].items]
                 if tool == "merge":
@@ -255,6 +262,12 @@ class Api:
             if paths:
                 self._split_file = paths[0]
             return {"state": self._state(tool), "added": 1 if paths else 0}
+        if tool == "organize":
+            paths = self._dialog(webview.FileDialog.OPEN, file_types=PDF_FILE_TYPES)
+            if not paths:
+                return {"state": self._state(tool), "added": 0}
+            error = self._open_organize(paths[0])
+            return {"state": self._state(tool), "added": 0 if error else 1, "message": error}
         paths = self._dialog(webview.FileDialog.OPEN, multiple=True, file_types=_file_types(tool))
         counts = self._add_paths(tool, paths or [])
         return {"state": self._state(tool), **counts}
@@ -292,6 +305,8 @@ class Api:
         with self._lock:
             if tool == "split":
                 self._split_file = None
+            elif tool == "organize":
+                self._close_organize()
             else:
                 self._queues[tool].remove_indices([int(i) for i in indices])
         return self._state(tool)
@@ -301,6 +316,8 @@ class Api:
         with self._lock:
             if tool == "split":
                 self._split_file = None
+            elif tool == "organize":
+                self._close_organize()
             else:
                 self._queues[tool].clear()
                 if tool == "merge":
@@ -323,6 +340,35 @@ class Api:
             self._sort_mode = mode
             self._apply_sort()
         return self._state("merge")
+
+    def organize_thumbs(self, indices: List[int]) -> Dict[str, Optional[str]]:
+        """Miniaturas das páginas pedidas pela interface (carregadas aos poucos)."""
+        organizer = self._organizer
+        if organizer is None:
+            return {}
+        return {str(int(i)): organizer.thumbnail(int(i)) for i in indices[:24]}
+
+    def _open_organize(self, path: Path) -> Optional[str]:
+        """Abre o PDF da ferramenta Organizar. Devolve a mensagem de erro, se houver."""
+        try:
+            organizer = PageThumbnailer(path)
+            pages = organizer.page_sizes()
+        except Exception as exc:  # noqa: BLE001
+            return str(exc)
+        if not pages:
+            organizer.close()
+            return "O PDF não possui páginas."
+        with self._lock:
+            self._close_organize()
+            self._organizer = organizer
+            self._organize_pages = pages
+        return None
+
+    def _close_organize(self) -> None:
+        if self._organizer is not None:
+            self._organizer.close()
+        self._organizer = None
+        self._organize_pages = []
 
     def validate_pages(self, spec: str) -> Dict[str, Any]:
         """Valida a sintaxe de um intervalo sem conhecer o total de páginas."""
@@ -352,6 +398,12 @@ class Api:
             return {"started": False, "message": "Adicione pelo menos um arquivo."}
         if tool == "split" and self._split_file is None:
             return {"started": False, "message": "Selecione um PDF."}
+        if tool == "organize":
+            if self._organizer is None:
+                return {"started": False, "message": "Selecione um PDF."}
+            plan = options.get("plan") or []
+            if not plan:
+                return {"started": False, "message": "Mantenha pelo menos uma página."}
         if tool in WORD_TOOLS and not is_word_available():
             return {"started": False, "message": "Esta conversão precisa do Microsoft Word instalado."}
         if tool == "password":
@@ -370,8 +422,12 @@ class Api:
         if options.get("pagesMode") == "specific" and not pages_spec:
             return {"started": False, "message": "Informe as páginas ou intervalos (ex.: 1-3,5,8-10)."}
 
-        if tool in ("merge", "images"):
-            default_name = MERGE_OUTPUT_NAME if tool == "merge" else IMAGES_OUTPUT_NAME
+        if tool in ("merge", "images", "organize"):
+            default_name = {
+                "merge": MERGE_OUTPUT_NAME,
+                "images": IMAGES_OUTPUT_NAME,
+                "organize": f"{self._organizer.path.stem}_organizado.pdf" if self._organizer else "",
+            }[tool]
             chosen = self._dialog(
                 webview.FileDialog.SAVE, save_name=default_name, file_types=("Arquivo PDF (*.pdf)",)
             )
@@ -405,7 +461,7 @@ class Api:
                 },
             )
 
-        noun = {"split": "página", "images": "imagem", "word2pdf": "documento"}.get(tool, "arquivo")
+        noun = {"split": "página", "organize": "página", "images": "imagem", "word2pdf": "documento"}.get(tool, "arquivo")
 
         # Pastas de saída criadas por este lote; se nada der certo, elas são
         # apagadas (apenas se vazias) para não deixar lixo no destino.
@@ -465,6 +521,8 @@ class Api:
             runner = run_merge(files, output_path, on_progress, on_done)
         elif tool == "images":
             runner = run_images_to_pdf([f.path for f in files], output_path, on_progress, on_done)
+        elif tool == "organize":
+            runner = run_organize(self._organizer.path, plan, output_path, on_progress, on_done)
         else:
             mode = SplitMode.RANGES if options.get("pagesMode") == "specific" else SplitMode.ONE_PAGE_PER_FILE
             runner = run_split(
@@ -500,6 +558,19 @@ class Api:
             return
         folders = [p for p in paths if p.is_dir()]
         files = [p for p in paths if p.is_file()]
+        if tool == "organize":
+            pdfs = [p for p in files if is_pdf_filename(p.name)]
+            if not pdfs:
+                self._emit("dropped", {"tool": tool, "added": 0, "skipped": len(paths)})
+                return
+            error = self._open_organize(pdfs[0])
+            if error:
+                self._emit("dropped", {"tool": tool, "added": 0, "message": error})
+            else:
+                self._emit("dropped", {"tool": tool, "added": 1, "skipped": len(paths) - 1})
+            self._push_state(tool)
+            return
+
         if tool == "split":
             pdfs = [p for p in files if is_pdf_filename(p.name)]
             if pdfs:

@@ -45,6 +45,12 @@ janela não aparecer, instale o
 - **Juntar PDFs** — une vários PDFs em um único arquivo, com ordenação
   natural, por caminho, por data de modificação ou totalmente manual
   (arrastar-e-soltar ou botões subir/descer).
+- **Organizar páginas** — mostra as páginas de um PDF em miniatura:
+  arraste para mudar a ordem, gire ou exclua páginas e salve um PDF
+  novo. Funciona também pelo teclado (`Ctrl`+`←`/`→` move, `R` gira,
+  `Delete` exclui). As miniaturas carregam aos poucos, então PDFs com
+  centenas de páginas abrem rápido. O conteúdo das páginas não é
+  recomprimido.
 - **Separar PDF** — divide um PDF em uma página por arquivo, ou extrai
   páginas/intervalos específicos (ex.: `1-3,5,8-10`).
 - **Girar páginas** — gira todas as páginas ou apenas páginas
@@ -111,6 +117,7 @@ escolhido por você.
   - [`Pillow`](https://python-pillow.org/) — leitura/conversão de imagens
   - [`pywin32`](https://github.com/mhammond/pywin32) — automação do Word (conversões Word ↔ PDF)
   - [`cryptography`](https://cryptography.io/) — criptografia AES-256 usada pela `pypdf` (senhas)
+  - [`pypdfium2`](https://github.com/pypdfium2-team/pypdfium2) — desenha as miniaturas das páginas (PDFium, licença Apache/BSD)
 - Microsoft Word, só para testar as conversões de Word
 - Para desenvolvimento/build, também: `pytest` e `pyinstaller`
   (`requirements-dev.txt`)

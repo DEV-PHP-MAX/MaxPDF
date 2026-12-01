@@ -45,6 +45,11 @@
       desc: "Une vários PDFs em um só, na ordem da lista. Arraste as linhas para mudar a ordem.",
       action: "Juntar PDFs", folder: true, kind: "pdf", reorder: true,
     },
+    organize: {
+      label: "Organizar páginas", icon: "layout-grid", eyebrow: "Um documento",
+      desc: "Veja as páginas em miniatura, arraste para mudar a ordem, gire ou exclua as que não quiser. O original não é alterado.",
+      action: "Salvar PDF organizado", folder: false, kind: "pdf", single: true, pages: true,
+    },
     split: {
       label: "Separar PDF", icon: "scissors", eyebrow: "Um documento",
       desc: "Gera um arquivo por página ou extrai só as páginas que você indicar.",
@@ -84,7 +89,7 @@
     doc: { what: "documentos", found: "encontrados", added: ["documento adicionado", "documentos adicionados"], none: "Nenhum documento do Word nessa pasta." },
   };
   const wordsKey = (tool) => (TOOLS[tool] && TOOLS[tool].kind) || "pdf";
-  const ORDER = ["reverse", "merge", "split", "rotate", "password", "images", "word2pdf", "pdf2word"];
+  const ORDER = ["reverse", "merge", "organize", "split", "rotate", "password", "images", "word2pdf", "pdf2word"];
   const NAV_GROUPS = { reverse: "Ferramentas", word2pdf: "Converter" };
   const SORTS = [
     ["name_asc", "A → Z"], ["name_desc", "Z → A"], ["path", "Pasta"], ["modified", "Data"], ["custom", "Manual"],
@@ -100,6 +105,7 @@
       reverse: { items: [], opts: { keepStructure: true } },
       merge: { items: [], sort: "name_asc", opts: {} },
       split: { file: null, opts: { pagesMode: "all", pages: "" } },
+      organize: { file: null, pages: [], order: [], opts: {} },
       rotate: { items: [], opts: { angle: 90, pagesMode: "all", pages: "", keepStructure: true } },
       password: { items: [], opts: { passwordMode: "add", password: "", password2: "", keepStructure: true } },
       images: { items: [], opts: {} },
@@ -138,7 +144,7 @@
       if (!p.count) toast(w.none, "warn");
       else toast(`${plural(p.added, w.added[0], w.added[1])}${dup ? ` · ${dup} já estava${dup > 1 ? "m" : ""} na lista` : ""}.`, "success");
     },
-    dropped(p) { reportAdded(p); },
+    dropped(p) { if (p.message) toast(p.message, "error"); else reportAdded(p); },
     progress(p) { updateProgress(p); },
     done(p) { finishRun(p); },
   };
@@ -155,10 +161,18 @@
 
   function applyState(p, { enterNew = false, flip = false } = {}) {
     const t = state.t[p.tool];
-    if (p.tool === "split") {
+    if (TOOLS[p.tool].single) {
       const changed = (t.file && t.file.full) !== (p.file && p.file.full);
       t.file = p.file;
-      if (state.active === "split" && changed) renderSingle(true);
+      if (p.tool === "organize" && changed) {
+        t.pages = p.pages || [];
+        t.order = t.pages.map((_, i) => ({ i, rot: 0, turn: 0, del: false }));
+        thumbs.clear();
+      }
+      if (state.active === p.tool && changed) {
+        renderSingle(true);
+        if (p.tool === "organize") renderPages(true);
+      }
     } else {
       const before = new Set(t.items.map((i) => i.full));
       t.items = p.items;
@@ -244,14 +258,16 @@
             <p class="desc">${esc(t.desc)}</p>
           </div>
         </header>
-        ${noWord ? noWordCard() : t.single ? singleCard() : dropzoneCard(key)}
+        ${noWord ? noWordCard() : t.single ? singleCard(key) : dropzoneCard(key)}
         ${noWord ? "" : optionsCard(key)}
         ${t.single || noWord ? "" : listCard(key)}
+        ${t.pages ? pagesCard() : ""}
       </div>`;
     $("#view").innerHTML = html;
     bindView(key);
     if (!t.single) renderList({ instant: true });
     else renderSingle(false);
+    if (t.pages) renderPages(false);
     updateActionbar();
   }
 
@@ -279,7 +295,8 @@
       </section>`;
   }
 
-  function singleCard() {
+  function singleCard(key) {
+    const heading = key === "organize" ? "Escolha o PDF que vai organizar" : "Escolha o PDF que vai ser separado";
     return `
       <section class="card dropzone" data-zone>
         <div class="dz-art" aria-hidden="true">
@@ -287,7 +304,7 @@
           <span class="dz-sheet s3"><b>PDF</b></span>
         </div>
         <div class="dz-body">
-          <h3>Escolha o PDF que vai ser separado</h3>
+          <h3>${heading}</h3>
           <p>Arraste o arquivo para cá ou selecione no computador.</p>
           <div class="dz-actions">
             <button class="btn btn-primary" data-act="pick" type="button"><span class="btn-label">${ic("file-plus-2")}Selecionar PDF</span></button>
@@ -503,7 +520,10 @@
   function renderSingle(animate) {
     const slot = $(".single-slot");
     if (!slot) return;
-    const f = state.t.split.file;
+    const f = state.t[state.active].file;
+    // No Organizar, com o PDF aberto a área de soltar sai e as páginas ganham espaço.
+    const zone = $("[data-zone]");
+    if (zone && TOOLS[state.active].pages) zone.hidden = !!f;
     slot.innerHTML = f
       ? `<div class="single">
           <span class="file-ico">${ic("file-text")}</span>
@@ -514,6 +534,261 @@
         </div>`
       : `<div class="empty">${"<div class=\"empty-ico\">" + ic("file-question") + "</div>"}Nenhum PDF selecionado.</div>`;
     if (animate) gsap.from(slot.firstElementChild, { y: 12, autoAlpha: 0, scale: 0.98, duration: 0.5, ease: "back.out(1.6)" });
+  }
+
+  /* ---------- Organizar páginas ---------- */
+  const thumbs = new Map(); // índice original -> data URL
+  let thumbQueue = new Set();
+  let thumbTimer = null;
+  let thumbObserver = null;
+
+  function pagesCard() {
+    return `
+      <section class="card pages-card" data-pages-card hidden>
+        <div class="card-head">
+          <div class="card-title">${ic("layout-grid")}Páginas <span class="count" data-pages-count>0</span></div>
+          <div class="list-tools">
+            <button class="btn btn-ghost btn-sm" data-act="reset-pages" type="button"><span class="btn-label">${ic("undo-2")}Desfazer tudo</span></button>
+          </div>
+        </div>
+        <p class="pages-hint">${ic("mouse-pointer-2")}Arraste uma página para mudar a ordem. Passe o mouse para girar ou excluir.
+          No teclado: <kbd>Ctrl</kbd>+<kbd>←</kbd>/<kbd>→</kbd> move, <kbd>R</kbd> gira, <kbd>Delete</kbd> exclui.</p>
+        <div class="pages" data-pages role="list"></div>
+      </section>`;
+  }
+
+  function pageStats() {
+    const order = state.t.organize.order;
+    let kept = 0, deleted = 0, rotated = 0, moved = false;
+    order.forEach((e, pos) => {
+      if (e.del) deleted++; else kept++;
+      if (!e.del && e.rot) rotated++;
+      if (e.i !== pos) moved = true;
+    });
+    return { kept, deleted, rotated, moved };
+  }
+
+  function tileHtml(entry) {
+    const page = state.t.organize.pages[entry.i] || { w: 1, h: 1.4 };
+    const src = thumbs.get(entry.i);
+    return `<div class="pg ${entry.del ? "deleted" : ""}" data-i="${entry.i}" tabindex="0" role="listitem">
+      <div class="pg-thumb" style="--ar:${(page.w / page.h).toFixed(4)}">
+        <span class="pg-skel"></span>
+        <img alt="" draggable="false" ${src ? `src="${src}"` : ""} style="transform: rotate(${entry.turn}deg)">
+        <span class="pg-badge">Excluída</span>
+      </div>
+      <div class="pg-foot"><span class="pg-num"></span><span class="pg-orig">pág. ${entry.i + 1}</span></div>
+      <div class="pg-actions">
+        <button class="mini" data-pg="ccw" type="button" aria-label="Girar para a esquerda">${ic("rotate-ccw")}</button>
+        <button class="mini" data-pg="cw" type="button" aria-label="Girar para a direita">${ic("rotate-cw")}</button>
+        <button class="mini del" data-pg="del" type="button" aria-label="${entry.del ? "Restaurar página" : "Excluir página"}">${ic(entry.del ? "undo-2" : "trash-2")}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderPages(animate) {
+    const card = $("[data-pages-card]");
+    const grid = $("[data-pages]");
+    if (!card || !grid) return;
+    const t = state.t.organize;
+    card.hidden = !t.file;
+    if (!t.file) { grid.innerHTML = ""; return; }
+    grid.innerHTML = t.order.map(tileHtml).join("");
+    numberPages();
+    observeThumbs();
+    if (animate) {
+      gsap.from(card, { y: 24, autoAlpha: 0, duration: 0.6, ease: "power3.out" });
+      gsap.from($$(".pg", grid).slice(0, 40), { y: 18, scale: 0.94, autoAlpha: 0, duration: 0.5, ease: "back.out(1.5)", stagger: { each: 0.025, amount: 0.6 }, delay: 0.1 });
+    }
+  }
+
+  // Numeração nova (só páginas mantidas) e contador do cartão.
+  function numberPages() {
+    let n = 0;
+    $$(".pg").forEach((tile) => {
+      const deleted = tile.classList.contains("deleted");
+      $(".pg-num", tile).textContent = deleted ? "—" : String(++n);
+      tile.setAttribute("aria-label", deleted
+        ? `Página original ${+tile.dataset.i + 1}, excluída`
+        : `Página ${n} (original ${+tile.dataset.i + 1})`);
+    });
+    const count = $("[data-pages-count]");
+    if (count) count.textContent = `${n} de ${state.t.organize.order.length}`;
+    updateActionbar();
+  }
+
+  function observeThumbs() {
+    if (thumbObserver) thumbObserver.disconnect();
+    thumbObserver = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (!en.isIntersecting) return;
+        const i = +en.target.dataset.i;
+        thumbObserver.unobserve(en.target);
+        if (!thumbs.has(i)) thumbQueue.add(i);
+      });
+      if (thumbQueue.size && !thumbTimer) thumbTimer = setTimeout(flushThumbs, 30);
+    }, { root: $("#view"), rootMargin: "400px 0px" });
+    $$(".pg").forEach((tile) => { if (!thumbs.has(+tile.dataset.i)) thumbObserver.observe(tile); });
+  }
+
+  async function flushThumbs() {
+    thumbTimer = null;
+    const batch = [...thumbQueue].slice(0, 12);
+    batch.forEach((i) => thumbQueue.delete(i));
+    if (!batch.length) return;
+    const file = state.t.organize.file;
+    const result = await (await whenApi).organize_thumbs(batch);
+    if (file !== state.t.organize.file) return; // trocou de PDF no meio do caminho
+    Object.entries(result || {}).forEach(([i, src]) => {
+      const tile = $(`.pg[data-i="${i}"]`);
+      if (!src) { if (tile) tile.classList.add("broken"); return; }
+      thumbs.set(+i, src);
+      const img = tile && $("img", tile);
+      if (img) {
+        img.src = src;
+        gsap.fromTo(img, { autoAlpha: 0, scale: 0.96 }, { autoAlpha: 1, scale: 1, duration: 0.35, ease: "power2.out" });
+      }
+    });
+    if (thumbQueue.size) thumbTimer = setTimeout(flushThumbs, 0);
+  }
+
+  function entryOf(tile) {
+    return state.t.organize.order.find((e) => e.i === +tile.dataset.i);
+  }
+
+  function rotateTile(tile, delta) {
+    const entry = entryOf(tile);
+    entry.turn += delta;
+    entry.rot = ((entry.turn % 360) + 360) % 360;
+    gsap.to($("img", tile), { rotation: entry.turn, duration: 0.5, ease: "back.out(1.6)" });
+    updateActionbar();
+  }
+
+  function toggleDelete(tile) {
+    const entry = entryOf(tile);
+    entry.del = !entry.del;
+    tile.classList.toggle("deleted", entry.del);
+    const btn = $("[data-pg=del]", tile);
+    btn.innerHTML = ic(entry.del ? "undo-2" : "trash-2");
+    btn.setAttribute("aria-label", entry.del ? "Restaurar página" : "Excluir página");
+    gsap.fromTo(tile, { scale: entry.del ? 1 : 0.94 }, { scale: entry.del ? 0.94 : 1, duration: 0.4, ease: "back.out(2)" });
+    numberPages();
+  }
+
+  // Lê a ordem atual dos quadros na tela e grava em state.
+  function syncOrderFromDom() {
+    const byIndex = new Map(state.t.organize.order.map((e) => [e.i, e]));
+    state.t.organize.order = $$(".pg").map((tile) => byIndex.get(+tile.dataset.i));
+    numberPages();
+  }
+
+  function moveTile(tile, delta) {
+    const grid = tile.parentElement;
+    const tiles = $$(".pg", grid);
+    const to = tiles.indexOf(tile) + delta;
+    if (to < 0 || to >= tiles.length) return;
+    const st = Flip.getState(tiles);
+    if (delta > 0) tiles[to].after(tile); else tiles[to].before(tile);
+    Flip.from(st, { duration: 0.4, ease: "power3.inOut" });
+    syncOrderFromDom();
+    tile.focus();
+  }
+
+  function resetPages() {
+    const t = state.t.organize;
+    if (!t.file) return;
+    const st = Flip.getState($$(".pg"));
+    t.order = t.pages.map((_, i) => ({ i, rot: 0, turn: 0, del: false }));
+    renderPages(false);
+    Flip.from(st, { targets: $$(".pg"), duration: 0.6, ease: "power3.inOut", stagger: 0.01 });
+  }
+
+  function bindPages(view) {
+    const grid = $("[data-pages]", view);
+    if (!grid) return;
+    grid.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pg]");
+      if (!b || state.running === "organize") return;
+      const tile = b.closest(".pg");
+      if (b.dataset.pg === "cw") rotateTile(tile, 90);
+      else if (b.dataset.pg === "ccw") rotateTile(tile, -90);
+      else toggleDelete(tile);
+    });
+    grid.addEventListener("keydown", (e) => {
+      const tile = e.target.closest(".pg");
+      if (!tile || e.target !== tile || state.running === "organize") return;
+      if (e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); moveTile(tile, e.key === "ArrowLeft" ? -1 : 1); }
+      else if (e.key === "r" || e.key === "R") { e.preventDefault(); rotateTile(tile, e.shiftKey ? -90 : 90); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); toggleDelete(tile); }
+      else if (!e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        const tiles = $$(".pg", grid);
+        const next = tiles[tiles.indexOf(tile) + (e.key === "ArrowLeft" ? -1 : 1)];
+        if (next) { e.preventDefault(); next.focus(); }
+      }
+    });
+    grid.addEventListener("pointerdown", (e) => {
+      const tile = e.target.closest(".pg");
+      if (!tile || e.target.closest("[data-pg]") || e.button !== 0 || state.running === "organize") return;
+      startTileDrag(e, tile, grid);
+    });
+  }
+
+  // Arrastar para reordenar em grade: o quadro segue o ponteiro e os outros
+  // abrem espaço com Flip. Os eventos são ouvidos na janela: mover o quadro
+  // no DOM durante o arraste cancelaria um setPointerCapture.
+  function startTileDrag(e, tile, grid) {
+    const start = { x: e.clientX, y: e.clientY };
+    const rect0 = tile.getBoundingClientRect();
+    const grab = { x: e.clientX - rect0.left, y: e.clientY - rect0.top };
+    let dragging = false;
+    let lastSwap = 0;
+
+    const follow = (ev) => {
+      gsap.set(tile, { x: 0, y: 0 });
+      const r = tile.getBoundingClientRect();
+      gsap.set(tile, { x: ev.clientX - grab.x - r.left, y: ev.clientY - grab.y - r.top });
+    };
+    // Coloca o quadro antes/depois do quadro que está sob o ponteiro.
+    const place = (ev) => {
+      tile.style.pointerEvents = "none";
+      const over = document.elementFromPoint(ev.clientX, ev.clientY);
+      tile.style.pointerEvents = "";
+      const target = over && over.closest(".pg");
+      if (!target || target === tile || target.parentElement !== grid) return false;
+      const tr = target.getBoundingClientRect();
+      const after = ev.clientX > tr.left + tr.width / 2;
+      if ((after && target.nextElementSibling === tile) || (!after && target.previousElementSibling === tile)) return false;
+      const others = $$(".pg", grid).filter((t) => t !== tile);
+      const st = Flip.getState(others);
+      if (after) target.after(tile); else target.before(tile);
+      Flip.from(st, { duration: 0.3, ease: "power2.out" });
+      return true;
+    };
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;
+        dragging = true;
+        tile.classList.add("dragging");
+        gsap.to(tile, { scale: 1.05, duration: 0.2 });
+      }
+      ev.preventDefault();
+      follow(ev);
+      const now = performance.now();
+      if (now - lastSwap < 90) return;
+      if (place(ev)) { lastSwap = now; follow(ev); }
+    };
+    const up = (ev) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!dragging) return;
+      place(ev); // posição final, mesmo que o último movimento tenha sido rápido
+      gsap.to(tile, { x: 0, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.8)", onComplete: () => tile.classList.remove("dragging") });
+      syncOrderFromDom();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
 
   /* ---------- Interações da tela ---------- */
@@ -527,7 +802,8 @@
       if (act === "pick") {
         const r = await a.pick_files(key);
         if (r && r.state) applyState(r.state, { enterNew: true });
-        if (r && key !== "split") reportAdded({ ...r, tool: key });
+        if (r && r.message) toast(r.message, "error");
+        else if (r && !TOOLS[key].single) reportAdded({ ...r, tool: key });
       } else if (act === "folder") {
         await a.pick_folder(key);
       } else if (act === "clear") {
@@ -557,9 +833,13 @@
         if (j < 0 || j >= state.t[key].items.length) return;
         applyState(await a.move(key, i, j), { flip: true });
       } else if (act === "remove-single") {
-        applyState(await a.clear("split"));
+        applyState(await a.clear(key));
+      } else if (act === "reset-pages") {
+        resetPages();
       }
     };
+
+    bindPages(view);
 
     // Segmentados
     $$(".seg", view).forEach((s) => {
@@ -695,7 +975,7 @@
     const from = +row.dataset.i;
     const startY = e.clientY;
     let shift = 0;
-    row.setPointerCapture(e.pointerId);
+    // Eventos na janela: mover a linha no DOM cancelaria um setPointerCapture.
     row.classList.add("dragging");
     gsap.to(row, { scale: 1.015, duration: 0.2 });
 
@@ -720,9 +1000,9 @@
       }
     };
     const up = async () => {
-      row.removeEventListener("pointermove", move);
-      row.removeEventListener("pointerup", up);
-      row.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       gsap.to(row, { y: 0, scale: 1, duration: 0.35, ease: "back.out(2)", onComplete: () => row.classList.remove("dragging") });
       const rows = $$(".row", list);
       const to = rows.indexOf(row);
@@ -733,9 +1013,9 @@
         if (st.sort) { state.t[key].sort = st.sort; moveSeg($(".seg[data-opt=sort]"), st.sort); }
       }
     };
-    row.addEventListener("pointermove", move);
-    row.addEventListener("pointerup", up);
-    row.addEventListener("pointercancel", up);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
 
   /* ---------- Barra de ação ---------- */
@@ -759,6 +1039,14 @@
       case "reverse": return `Saída em “PDFs_Invertidos”, ${keep}`;
       case "merge": return `Ordem: ${SORTS.find((s) => s[0] === state.t.merge.sort)[1]} · você escolhe onde salvar`;
       case "split": return pages ? `Extrair ${pages} em um novo arquivo` : "Um arquivo para cada página";
+      case "organize": {
+        const { kept, deleted, rotated, moved } = pageStats();
+        const parts = [plural(kept, "página", "páginas")];
+        if (deleted) parts.push(plural(deleted, "excluída", "excluídas"));
+        if (rotated) parts.push(plural(rotated, "girada", "giradas"));
+        if (moved) parts.push("ordem alterada");
+        return `${parts.join(" · ")} · você escolhe onde salvar`;
+      }
       case "rotate": return `${o.angle}° · ${pages || "todas as páginas"} · ${keep}`;
       case "password": return o.passwordMode === "remove"
         ? `Saída em “PDFs_Sem_Senha”, ${keep}`
@@ -773,12 +1061,13 @@
   function updateActionbar() {
     const key = state.active;
     const t = TOOLS[key];
-    const n = t.single ? (state.t.split.file ? 1 : 0) : state.t[key].items.length;
+    const n = t.single ? (state.t[key].file ? (t.pages ? pageStats().kept : 1) : 0) : state.t[key].items.length;
     const noun = { img: ["imagem", "imagens"], doc: ["documento", "documentos"] }[t.kind] || ["arquivo", "arquivos"];
     $("[data-ab-title]", actionbar).textContent = n
-      ? (t.single ? state.t.split.file.name : `${plural(n, noun[0], noun[1])} na lista`)
+      ? (t.single ? state.t[key].file.name : `${plural(n, noun[0], noun[1])} na lista`)
       : (t.single ? "Nenhum PDF selecionado" : `Nenhum${t.kind === "img" ? "a imagem" : ` ${noun[0]}`} na lista`);
-    $("[data-ab-sub]", actionbar).textContent = n ? summary(key) : "Adicione arquivos para começar";
+    $("[data-ab-sub]", actionbar).textContent = n ? summary(key)
+      : t.pages && state.t[key].file ? "Todas as páginas estão marcadas para excluir" : "Adicione arquivos para começar";
     const [runIcon, runLabel] = t.actionFor ? t.actionFor(state.t[key].opts) : [t.icon, t.action];
     $("[data-run-label]", actionbar).innerHTML = `${ic(runIcon)}${esc(runLabel)}`;
     const busyElsewhere = state.running && state.running !== key;
@@ -818,7 +1107,10 @@
       return;
     }
     const a = await whenApi;
-    const r = await a.run(key, o);
+    const runOpts = key === "organize"
+      ? { plan: state.t.organize.order.filter((e) => !e.del).map(({ i, rot }) => ({ i, rot })) }
+      : o;
+    const r = await a.run(key, runOpts);
     if (!r.started) { if (r.message) toast(r.message, "warn"); return; }
     state.running = key;
     gsap.set($("[data-bar]"), { scaleX: 0 });
@@ -1067,12 +1359,27 @@
       const name = img ? `Foto_${String(n).padStart(3, "0")}.jpg` : tool === "word2pdf" ? `Oficio_${n}_2026.docx` : `Lei_${n}_2026.pdf`;
       return { name, path: `Documentos\\Câmara\\${name}`, full: `C:\\Users\\Max\\Documentos\\Câmara\\${name}`, size: `${(Math.random() * 4 + 0.2).toFixed(1)} MB` };
     };
-    const st = (tool) => tool === "split" ? { tool, file: split } : { tool, items: q[tool].slice(), sort };
+    let org = null;
+    const orgPages = Array.from({ length: 14 }, (_, i) => (i === 4 ? { w: 842, h: 595 } : { w: 595, h: 842 }));
+    const st = (tool) => tool === "split" ? { tool, file: split }
+      : tool === "organize" ? { tool, file: org, pages: org ? orgPages : [] }
+      : { tool, items: q[tool].slice(), sort };
+    // Miniatura falsa: uma folha com o número da página.
+    const fakeThumb = (i) => {
+      const { w, h } = orgPages[i];
+      const hue = (i * 47) % 360;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#fff"/>` +
+        `<rect x="40" y="40" width="${w - 80}" height="70" rx="10" fill="hsl(${hue} 70% 60%)"/>` +
+        [0, 1, 2, 3, 4, 5].map((k) => `<rect x="40" y="${160 + k * 50}" width="${w - 80 - (k % 3) * 90}" height="16" rx="8" fill="#d8dce6"/>`).join("") +
+        `<text x="50%" y="${h - 80}" font-family="Arial" font-size="120" font-weight="700" text-anchor="middle" fill="hsl(${hue} 60% 45%)">${i + 1}</text></svg>`;
+      return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+    };
     const delay = (v) => new Promise((r) => setTimeout(() => r(v), 120));
     return {
       set_active() {}, get_info: () => delay({ version: "preview", wordAvailable: !location.search.includes("noword") }), get_state: (tool) => delay(st(tool)),
       pick_files: (tool) => {
         if (tool === "split") { split = { name: "Relatorio_Anual.pdf", full: "C:\\Docs\\Relatorio_Anual.pdf", size: "8.4 MB" }; return delay({ state: st(tool) }); }
+        if (tool === "organize") { org = { name: "Ata_Sessao_2026.pdf", full: "C:\\Docs\\Ata_Sessao_2026.pdf", size: "3.1 MB" }; return delay({ state: st(tool), added: 1 }); }
         const k = 3 + ((Math.random() * 4) | 0);
         for (let i = 0; i < k; i++) q[tool].push(fake(tool));
         return delay({ state: st(tool), added: k, skipped: 0, duplicates: 0 });
@@ -1092,8 +1399,9 @@
         }, 300);
         return delay(true);
       },
-      remove: (tool, idx) => { if (tool === "split") split = null; else idx.sort((a, b) => b - a).forEach((i) => q[tool].splice(i, 1)); return delay(st(tool)); },
-      clear: (tool) => { if (tool === "split") split = null; else q[tool] = []; if (tool === "merge") sort = "name_asc"; return delay(st(tool)); },
+      organize_thumbs: (idx) => new Promise((r) => setTimeout(() => r(Object.fromEntries(idx.map((i) => [i, fakeThumb(i)]))), 250)),
+      remove: (tool, idx) => { if (tool === "split") split = null; else if (tool === "organize") org = null; else idx.sort((a, b) => b - a).forEach((i) => q[tool].splice(i, 1)); return delay(st(tool)); },
+      clear: (tool) => { if (tool === "split") split = null; else if (tool === "organize") org = null; else q[tool] = []; if (tool === "merge") sort = "name_asc"; return delay(st(tool)); },
       move: (tool, a, b) => { const [x] = q[tool].splice(a, 1); q[tool].splice(b, 0, x); if (tool === "merge") sort = "custom"; return delay(st(tool)); },
       set_sort: (mode) => {
         sort = mode;
@@ -1108,16 +1416,16 @@
         return delay(ok ? { ok, count: s.split(",").length } : { ok, message: "Formato inválido. Use algo como 1-3, 5, 8-10." });
       },
       open_folder() {}, cancel() { this._cancel = true; },
-      run(tool) {
-        const total = tool === "split" ? 12 : q[tool].length;
+      run(tool, opts) {
+        const total = tool === "split" ? 12 : tool === "organize" ? opts.plan.length : q[tool].length;
         let i = 0; this._cancel = false; const t0 = Date.now();
         const it = setInterval(() => {
           i++;
-          window.maxpdf.receive({ event: "progress", payload: { tool, current: i, total, label: tool === "split" ? `pagina_${i}.pdf` : (q[tool][i - 1] || {}).name, elapsed: (Date.now() - t0) / 1000 } });
+          window.maxpdf.receive({ event: "progress", payload: { tool, current: i, total, label: tool === "split" ? `pagina_${i}.pdf` : tool === "organize" ? `página ${opts.plan[i - 1].i + 1}` : (q[tool][i - 1] || {}).name, elapsed: (Date.now() - t0) / 1000 } });
           if (i >= total || this._cancel) {
             clearInterval(it);
             const failed = total > 4 ? 1 : 0;
-            window.maxpdf.receive({ event: "done", payload: { tool, noun: tool === "split" ? "página" : tool === "images" ? "imagem" : tool === "word2pdf" ? "documento" : "arquivo", total, succeeded: i - failed, failed, processed: i, cancelled: this._cancel, elapsed: "3 s", outputDir: "C:\\Saida", errors: failed ? [{ item: "Lei_2_2026.pdf", message: "PDF protegido por senha" }] : [] } });
+            window.maxpdf.receive({ event: "done", payload: { tool, noun: tool === "split" || tool === "organize" ? "página" : tool === "images" ? "imagem" : tool === "word2pdf" ? "documento" : "arquivo", total, succeeded: i - failed, failed, processed: i, cancelled: this._cancel, elapsed: "3 s", outputDir: "C:\\Saida", errors: failed ? [{ item: "Lei_2_2026.pdf", message: "PDF protegido por senha" }] : [] } });
           }
         }, 260);
         return delay({ started: true });
